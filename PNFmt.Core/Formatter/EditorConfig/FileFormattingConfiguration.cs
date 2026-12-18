@@ -44,6 +44,7 @@ namespace PNFmt
 
         public IReadOnlyDictionary<string, string> Properties { get; }
         public Encoding Encoding { get; }
+        public bool IsExplicitlyEnabled => this.Enablement == true && this.Selection is not null;
         public bool IsLegacy => this.Enablement is null && this.Selection is null;
         private bool? Enablement { get; }
         private string Selection { get; }

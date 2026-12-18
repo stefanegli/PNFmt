@@ -65,7 +65,7 @@ namespace PNFmt.Cli
                     case FileFormatStatus.Skipped: skipped++; break;
                 }
 
-                diagnosticCount += this.WriteResult(outcome, options);
+                diagnosticCount += this.WriteResult(outcome, options.Verbose, options.DryRun);
             }
 
             var changeLabel = options.DryRun ? "Would update" : "Updated";
@@ -81,6 +81,21 @@ namespace PNFmt.Cli
             }
 
             return GetCheckExitCode(options, changed, diagnosticCount);
+        }
+
+        public int ReportOutput(FileFormattingOutcome outcome, byte[] input, Stream destination, bool verbose)
+        {
+            this.WriteLog(outcome, verbose);
+            if (outcome.Error is not null)
+            {
+                this.WriteFailure(outcome, verbose);
+                return 2;
+            }
+
+            this.WriteResult(outcome, verbose, true);
+            destination.Write(outcome.Result.OutputBytes ?? input);
+            destination.Flush();
+            return 0;
         }
 
         private string DisplayPath(string file)
@@ -133,12 +148,12 @@ namespace PNFmt.Cli
             }
         }
 
-        private int WriteResult(FileFormattingOutcome outcome, CommandLineOptions options)
+        private int WriteResult(FileFormattingOutcome outcome, bool verbose, bool preview)
         {
-            if (options.Verbose)
+            if (verbose)
             {
                 var status = outcome.Result.Status;
-                var statusLabel = status == FileFormatStatus.Updated && options.DryRun
+                var statusLabel = status == FileFormatStatus.Updated && preview
                     ? "would-update" : status.ToString().ToLowerInvariant();
                 this.WriteStatus(statusLabel, outcome.File);
             }

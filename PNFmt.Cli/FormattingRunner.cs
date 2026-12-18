@@ -13,11 +13,18 @@ namespace PNFmt.Cli
 {
     internal sealed class FormattingRunner
     {
+        private readonly CSharpCheckCache cache;
         private readonly FormatterRegistry registry;
 
-        public FormattingRunner(FormatterRegistry registry)
+        public FormattingRunner(FormatterRegistry registry, CSharpCheckCache cache = null)
         {
+            this.cache = cache;
             this.registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        }
+
+        public FileFormattingOutcome FormatForOutput(string file, byte[] input)
+        {
+            return this.FormatFile(file, writeChanges: false, lint: false, input);
         }
 
         public FormattingRunResult Run(
@@ -68,21 +75,23 @@ namespace PNFmt.Cli
             return new FormattingRunResult(outcomes, stopwatch.Elapsed);
         }
 
-        private FileFormattingOutcome FormatFile(string file, bool writeChanges, bool lint)
+        private FileFormattingOutcome FormatFile(string file, bool writeChanges, bool lint, byte[] outputInput = null)
         {
             var log = new BufferedFormatterLog();
             try
             {
-                var request = new FileFormatRequest(file, writeChanges, lint, log).ResolveConfiguration();
+                var request = new FileFormatRequest(file, writeChanges, lint, log)
+                {
+                    InputBytes = outputInput,
+                    CaptureOutput = outputInput is not null,
+                }.ResolveConfiguration();
                 if (!request.Configuration.TryGetFormatter(this.registry, out var formatter))
                 {
                     throw new InvalidOperationException(
                         $"No formatter is registered for '{System.IO.Path.GetExtension(file)}'.");
                 }
 
-                var result = formatter is null
-                    ? new FileFormatResult(FileFormatStatus.Skipped)
-                    : formatter.Format(request);
+                var result = this.FormatResolved(request, formatter, log);
                 if (result is null)
                 {
                     throw new InvalidOperationException(
@@ -117,6 +126,38 @@ namespace PNFmt.Cli
                 indexes,
                 parallelOptions,
                 index => outcomes[index] = this.FormatFile(files[index], writeChanges, lint));
+        }
+
+        private FileFormatResult FormatResolved(FileFormatRequest request, IFileFormatter formatter, BufferedFormatterLog log)
+        {
+            if (formatter is null)
+            {
+                return new FileFormatResult(FileFormatStatus.Skipped);
+            }
+
+            if (this.cache is null || formatter is not CSharpFormatter || !request.Configuration.IsExplicitlyEnabled)
+            {
+                return formatter.Format(request);
+            }
+
+            // The key and the formatter must see the same snapshot, even if an
+            // editor saves the file again while this check is in progress.
+            request.InputBytes = File.ReadAllBytes(request.FilePath);
+            var key = CSharpCheckCache.CreateKey(request);
+            if (this.cache.Contains(key))
+            {
+                this.cache.Remember(key);
+                log.WriteLine($"Using cached C# check for {request.FilePath}.");
+                return new FileFormatResult(FileFormatStatus.Unchanged);
+            }
+
+            var result = formatter.Format(request);
+            if (result.Status == FileFormatStatus.Unchanged && result.Diagnostics.Count == 0 && log.Messages.Count == 0)
+            {
+                this.cache.Remember(key);
+            }
+
+            return result;
         }
 
         private static int GetDirectoryDepth(string file)

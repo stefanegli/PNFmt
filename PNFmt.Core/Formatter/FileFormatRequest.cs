@@ -31,7 +31,9 @@ namespace PNFmt
 
         public bool WriteChanges { get; }
 
+        internal bool CaptureOutput { get; set; }
         internal FileFormattingConfiguration Configuration { get; private set; }
+        internal byte[] InputBytes { get; set; }
 
         internal FileFormatRequest ResolveConfiguration()
         {
@@ -39,7 +41,9 @@ namespace PNFmt
             // to this execution and can be shared by dispatch and formatting.
             return this.Configuration is not null ? this : new FileFormatRequest(this.FilePath, this.WriteChanges, this.Lint, this.Log)
             {
+                CaptureOutput = this.CaptureOutput,
                 Configuration = FileFormattingConfiguration.Load(this.FilePath, this.Log),
+                InputBytes = this.InputBytes,
             };
         }
     }

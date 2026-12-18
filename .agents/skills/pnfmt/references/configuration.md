@@ -64,4 +64,6 @@ The current name takes precedence over its alias, including when explicitly `fal
 pnfmt --write-default-config --migrate-legacy-config=true --remove-legacy-config=false .
 ```
 
+Automatic migration to the shared `pnfmt_sort_entries` key requires a section ending in `.csproj]` for `csproj_formatter_sort_entries` or `.resx]` for `resx_formatter_sort_entries`. For other globs, narrow the section or set the current key explicitly. Otherwise migration exits with code 2 before writing either file to avoid changing other formatters.
+
 Migration adds missing current names with legacy values in the same section; existing current names are preserved. Conflicting legacy values mapping to the same missing current name in one section are an error. Removal independently deletes legacy names when enabled. The command also fills missing generated defaults; it is not a migration-only operation.

@@ -20,14 +20,10 @@ namespace PNFmt
                 request.Configuration.IsActive(xaml ? "xaml" : "xml"),
                 (text, encoding) =>
                 {
-                    if (!request.Configuration.FormatLayout(xaml ? "xaml" : "xml"))
-                    {
-                        return DocumentFormatResult.FromText(text);
-                    }
-
                     try
                     {
-                        return DocumentFormatResult.FromText(XmlDocumentFormatter.Format(text, settings, xaml, encoding));
+                        var layout = request.Configuration.FormatLayout(xaml ? "xaml" : "xml");
+                        return DocumentFormatResult.FromText(XmlDocumentFormatter.Format(text, settings, xaml, encoding, layout));
                     }
                     catch (XmlException exception)
                     {

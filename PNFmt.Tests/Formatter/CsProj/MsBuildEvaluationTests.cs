@@ -42,6 +42,24 @@ namespace PNFmt.Tests.Formatter.CsProj
             }
         }
 
+        [Fact]
+        public async Task Group_spacing_preserves_tag_like_lines_in_property_values()
+        {
+            const string Value = "example\n  <A/>\n  <B/>\nend";
+            using var project = new EvaluationProject("<PropertyGroup><Observed><![CDATA[" + Value
+                + "]]></Observed></PropertyGroup>", "end_of_line = lf\nindent_size = 2\n");
+            async Task<string> ReadValue()
+            {
+                using var properties = JsonDocument.Parse(await project.EvaluateAsync("-getProperty:Observed,EnableDefaultItems"));
+                return properties.RootElement.GetProperty("Properties").GetProperty("Observed").GetString();
+            }
+
+            Assert.Equal(Value, await ReadValue());
+            project.Format();
+            Assert.Equal(Value, await ReadValue());
+            project.AssertIdempotent();
+        }
+
         [Theory]
         [InlineData("")]
         [InlineData("xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\"")]
@@ -119,6 +137,27 @@ namespace PNFmt.Tests.Formatter.CsProj
             }
         }
 
+        [Fact]
+        public async Task Single_name_groups_preserve_property_and_metadata_self_references()
+        {
+            using var project = new EvaluationProject(
+                "<PropertyGroup><Observed>first</Observed><!-- append --><Observed>$(Observed);second</Observed></PropertyGroup>"
+                + "<ItemGroup><None Include='file'><Tag>first</Tag><!-- append --><Tag>%(Tag);second</Tag></None></ItemGroup>");
+
+            async Task AssertValues()
+            {
+                using var result = JsonDocument.Parse(await project.EvaluateAsync("-getProperty:Observed", "-getItem:None"));
+                var root = result.RootElement;
+                Assert.Equal("first;second", root.GetProperty("Properties").GetProperty("Observed").GetString());
+                Assert.Equal("first;second", root.GetProperty("Items").GetProperty("None")[0].GetProperty("Tag").GetString());
+            }
+
+            await AssertValues();
+            project.Format();
+            await AssertValues();
+            project.AssertIdempotent();
+        }
+
         [Theory]
         [InlineData("<None Include=\"a\"><Prior>@(None)</Prior></None>", "a=z")]
         [InlineData("<None Include=\"a\" Prior=\"@(None)\" />", "a=z")]
@@ -152,6 +191,8 @@ namespace PNFmt.Tests.Formatter.CsProj
         [InlineData("<None Include=\"file\" Zebra=\"hello\" Alpha=\"%(Zebra)\" />", "Alpha", "hello")]
         [InlineData("<None Include=\"file\" Alpha=\"%(Zebra)\" Zebra=\"hello\" />", "Alpha", "")]
         [InlineData("<None Include=\"file\"><Zebra>hello</Zebra><Alpha>%(Zebra)</Alpha></None>", "Alpha", "hello")]
+        [InlineData("<None Include=\"file\"><Zebra>hello</Zebra><Alpha>%( Zebra )</Alpha></None>", "Alpha", "hello")]
+        [InlineData("<None Include=\"file\"><Zebra>first</Zebra><Alpha Condition=\"'%(None.Zebra )' == 'first'\">yes</Alpha><Zebra>last</Zebra></None>", "Alpha", "yes")]
         [InlineData("<None Include=\"file\"><Alpha>%(Zebra)</Alpha><Zebra>hello</Zebra></None>", "Alpha", "")]
         [InlineData("<None Include=\"file\"><Zebra>first</Zebra><Alpha>%(Zebra)</Alpha><Zebra>second</Zebra></None>", "Alpha", "first")]
         [InlineData("<None Include=\"file\" LinkBase=\"assets\" Link=\"%(LinkBase)/%(Filename)%(Extension)\" />", "Link", "assets/file")]
@@ -263,6 +304,7 @@ namespace PNFmt.Tests.Formatter.CsProj
         [InlineData("?.txt")]
         [InlineData("a.txt;z.txt")]
         [InlineData("%7A.txt")]
+        [InlineData(" z.txt ")]
         public async Task Sorting_preserves_the_first_expanded_duplicate_item(string include)
         {
             using (var project = new EvaluationProject("<PropertyGroup><File>z.txt</File></PropertyGroup>"

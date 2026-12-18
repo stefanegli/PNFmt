@@ -72,6 +72,20 @@ New continuation lines use one additional indentation level, honoring `indent_st
 
 The width is a target, not a strict limit. PNFmt only inserts breaks between existing tokens where the intervening text is ordinary horizontal whitespace. Strings, interpolated-string contents, comments, directives, inactive source, and `// pnfmt: off` regions are preserved. Lists or expressions intersecting an excluded region are left alone by the wrapping pass. Long identifiers, literals, and unsupported constructs can still exceed the width.
 
+### Expression bodies
+
+Set `pnfmt_csharp_wrap_expression_body = true` with a positive `max_line_length` to break after `=>` when an expression-bodied declaration exceeds the width. This also applies to expression-bodied accessors and local functions. Lambda and switch-arm arrows keep their existing layout rules. The body uses a continuation line, and its nested expressions can wrap at their own break points. A comment or directive between the arrow and the expression prevents the break.
+
+Omitting or unsetting this option leaves expression-body wrapping off. The generated configuration omits it. The option requires active C# layout.
+
+```ini
+[*.cs]
+pnfmt_enabled = true
+pnfmt_formatter = csharp
+max_line_length = 100
+pnfmt_csharp_wrap_expression_body = true
+```
+
 ### Parameter and argument list styles
 
 Configure declarations and calls independently with the [JetBrains list wrapping properties](https://www.jetbrains.com/help/rider/EditorConfig_CSHARP_LineBreaksPageSchema.html):
@@ -411,6 +425,7 @@ The following declarations and boundaries stay in place regardless of the config
 
 - Non-constant fields, fixed buffers, and field-like events, even without initializers. Variables within a declaration are never split or reordered.
 - Auto-properties, properties with initializers, and C# 14 properties using `field`. Their backing fields can affect initialization and layout. Computed properties and abstract/interface properties can move.
+- Nested partial type declarations, since moving a part can change initialization order across parts. Members within each part remain eligible for sorting.
 - All properties declared in records, because synthesized `ToString()` output also depends on property order.
 - Members containing preprocessor directives or inactive text, and members intersecting `// pnfmt: off` regions. Members cannot cross these boundaries.
 - Methods marked with `ModuleInitializer` or `ModuleInitializerAttribute`, and nested types containing them, so their execution order is retained. Attribute names reached through a differently named alias cannot be recognized without resolving symbols.

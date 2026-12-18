@@ -40,7 +40,8 @@ namespace PNFmt
             }
 
             diagnostic = null;
-            var sourceRoot = tree.GetRoot();
+            var originalRoot = tree.GetRoot();
+            var sourceRoot = originalRoot;
             var originalExclusions = CSharpFormattingExclusions.Parse(sourceRoot);
             if (EditorConfigSettings.IsEnabled(settings, EditorConfigSettingNames.CSharpRemoveRegions))
             {
@@ -95,6 +96,13 @@ namespace PNFmt
                 result = CSharpBlankLineCleanup.Apply(result);
             }
             result = PreserveFinalNewline(text, result, settings, exclusions, (CSharpParseOptions)tree.Options);
+
+            // The input parse already validates this exact text when no preceding
+            // syntax transformation has replaced the tree used for comparison.
+            if (ReferenceEquals(sourceRoot, originalRoot) && string.Equals(result, text, StringComparison.Ordinal))
+            {
+                return result;
+            }
 
             // In particular, literals (including raw strings) and inactive #if text
             // must remain byte-for-byte identical as text. Fail closed if a formatting

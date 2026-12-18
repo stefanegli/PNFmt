@@ -73,6 +73,25 @@ namespace PNFmt.Tests.Formatter.CSharp
             Assert.Equal(Input, Format(Input, 120));
         }
 
+        [Theory]
+        [InlineData("int Read()")]
+        [InlineData("int Value")]
+        public void Expression_body_wrapping_breaks_after_the_arrow_only_when_enabled(string declaration)
+        {
+            const string Expression = "singleVeryLongValueName;";
+            var prefix = "class C\n{\n    " + declaration + " =>";
+            var input = prefix + " " + Expression + "\n}";
+            var width = declaration.Length + Expression.Length + 7;
+            var setting = ("pnfmt_csharp_wrap_expression_body", "true");
+
+            Assert.Equal(input, Format(input, width));
+            Assert.Equal(input, Format(input, width + 1, setting));
+            Assert.Equal(prefix + "\n        " + Expression + "\n}", Format(input, width, setting));
+
+            var comment = prefix + " /* keep */ " + Expression + "\n}";
+            Assert.Equal(comment, Format(comment, width, setting));
+        }
+
         [Fact]
         public void File_formatter_honors_inheritance_preview_and_unset()
         {
@@ -274,6 +293,16 @@ namespace PNFmt.Tests.Formatter.CSharp
         public void Wraps_parameter_lists(string input, string expected)
         {
             Assert.Contains(expected, Format(input, 40));
+        }
+
+        [Fact]
+        public void Wraps_several_type_members_and_preserves_their_surrounding_layout()
+        {
+            const string Input = "class C\n{\n    void A()\n    {\n        Run(firstArgument, secondArgument);\n    }\n\n"
+                + "    int B() => 1;\n\n    void D()\n    {\n        Run(thirdArgument, fourthArgument);\n    }\n}";
+            const string Expected = "class C\n{\n    void A()\n    {\n        Run(\n            firstArgument,\n            secondArgument);\n    }\n\n"
+                + "    int B() => 1;\n\n    void D()\n    {\n        Run(\n            thirdArgument,\n            fourthArgument);\n    }\n}";
+            Assert.Equal(Expected, Format(Input, 35));
         }
 
         private static string Format(string input, int width, params (string Key, string Value)[] settings)

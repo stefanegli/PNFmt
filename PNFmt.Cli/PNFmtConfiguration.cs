@@ -99,20 +99,11 @@ namespace PNFmt.Cli
                 return new ConfigurationWriteResult(path, false);
             }
 
-            try
-            {
-                var newLine = Environment.NewLine;
-                var contents = "{" + newLine
-                    + $"  \"maxCpuCount\": {SuggestedMaxCpuCount}" + newLine
-                    + "}" + newLine;
-                ConfigurationFileWriter.Create(path, contents);
-
-                return new ConfigurationWriteResult(path, true);
-            }
-            catch (IOException) when (File.Exists(path))
-            {
-                return new ConfigurationWriteResult(path, false);
-            }
+            var newLine = Environment.NewLine;
+            var contents = "{" + newLine
+                + $"  \"maxCpuCount\": {SuggestedMaxCpuCount}" + newLine
+                + "}" + newLine;
+            return new ConfigurationWriteResult(path, ConfigurationFileWriter.TryCreate(path, contents));
         }
 
         private static PNFmtConfigurationException Invalid(string path, string message)

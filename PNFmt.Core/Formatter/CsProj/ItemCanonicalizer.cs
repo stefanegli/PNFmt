@@ -40,6 +40,8 @@ namespace PNFmt
                 ["Condition"] = 1000,
             };
 
+        private static readonly IComparer<XAttribute> AttributeComparer = Comparer<XAttribute>.Create(CompareAttributes);
+
         private static readonly Regex MetadataReferenceRegex =
             new Regex(@"%\((?:[^.)]+\.)?([^)]+)\)", RegexOptions.Compiled);
 
@@ -57,10 +59,24 @@ namespace PNFmt
                     if (sortableItemTypes.Contains("*") || sortableItemTypes.Contains(item.Name.LocalName))
                     {
                         SortAttributes(item);
-                        SortMetadata(item);
+                        if (ProjectStructure.HasMultipleAssignmentNames(item))
+                        {
+                            SortMetadata(item);
+                        }
                     }
                 }
             }
+        }
+
+        private static int CompareAttributes(XAttribute left, XAttribute right)
+        {
+            if (left.IsNamespaceDeclaration || right.IsNamespaceDeclaration)
+            {
+                return right.IsNamespaceDeclaration.CompareTo(left.IsNamespaceDeclaration);
+            }
+
+            var order = GetOrder(AttributeOrder, left.Name.LocalName).CompareTo(GetOrder(AttributeOrder, right.Name.LocalName));
+            return order != 0 ? order : StringComparer.OrdinalIgnoreCase.Compare(left.Name.LocalName, right.Name.LocalName);
         }
 
         private static int CompareMetadata(MetadataGroup left, MetadataGroup right)
@@ -85,24 +101,27 @@ namespace PNFmt
 
         private static void SortAttributes(XElement item)
         {
-            var attributes = item.Attributes().ToList();
-            // MSBuild evaluates metadata attributes in source order, just like
-            // metadata elements. Preserve both backward and forward references.
-            if (attributes.Count <= 1
-                || attributes.Any(attribute => attribute.Value.IndexOf("%(", StringComparison.Ordinal) >= 0))
+            var needsSorting = false;
+            XAttribute previous = null;
+            foreach (var attribute in item.Attributes())
+            {
+                // Even a reference after the first out-of-order pair pins the entire list.
+                if (attribute.Value.IndexOf("%(", StringComparison.Ordinal) >= 0)
+                {
+                    return;
+                }
+
+                needsSorting |= previous is not null && CompareAttributes(previous, attribute) > 0;
+                previous = attribute;
+            }
+
+            if (!needsSorting)
             {
                 return;
             }
 
-            var sortedAttributes = attributes
-                .Select((attribute, index) => new { attribute, index })
-                .OrderBy(x => x.attribute.IsNamespaceDeclaration ? -1 : GetOrder(AttributeOrder, x.attribute.Name.LocalName))
-                .ThenBy(x => x.attribute.IsNamespaceDeclaration ? x.index : 0)
-                .ThenBy(x => x.attribute.IsNamespaceDeclaration ? string.Empty : x.attribute.Name.LocalName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(x => x.index)
-                .Select(x => x.attribute)
-                .ToList();
-
+            // Stable sorting retains namespace declaration order and ties.
+            var sortedAttributes = item.Attributes().OrderBy(attribute => attribute, AttributeComparer).ToArray();
             item.RemoveAttributes();
             item.Add(sortedAttributes);
         }
@@ -125,11 +144,6 @@ namespace PNFmt
                 }
             }
 
-            if (groups.Count <= 1)
-            {
-                return;
-            }
-
             var dependencies = new OriginalOrderDependencies(groups.Select(group => group.Element.Name.LocalName).ToArray());
 
             for (var i = 0; i < groups.Count; i++)
@@ -142,7 +156,7 @@ namespace PNFmt
 
                 foreach (Match match in MetadataReferenceRegex.Matches(text))
                 {
-                    dependencies.AddReference(i, match.Groups[1].Value);
+                    dependencies.AddReference(i, match.Groups[1].Value.Trim());
                 }
             }
 

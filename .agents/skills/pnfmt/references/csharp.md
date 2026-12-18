@@ -16,6 +16,8 @@ Standard Roslyn indentation, spacing, newline, and wrapping preferences apply, i
 
 Supported break points are argument/parameter lists, chained calls (before `.` or the complete `?.`), and binary expressions. `dotnet_style_operator_placement_when_wrapping` accepts `beginning_of_line` (default) or `end_of_line`. Continuations use one extra indentation level and the configured/detected newline. Existing breaks remain unless short-call joining is enabled below; comments are not reflowed. Closing list delimiters stay with the last item unless already on a separate line.
 
+With active C# layout and a positive `max_line_length`, `pnfmt_csharp_wrap_expression_body = true` adds a break after `=>` when an expression-bodied declaration, accessor, or local function exceeds the width. It applies when the gap before the body contains only horizontal whitespace. The lambda and switch-arm layout rules apply separately. Omitted, false, and `unset` leave this option off. The generated configuration omits it.
+
 Configure declarations with `csharp_wrap_parameters_style` and calls/element access with `csharp_wrap_arguments_style`. These are JetBrains option names, not Microsoft options. Both accept case-insensitive values:
 
 | Value | Effect |
@@ -186,7 +188,7 @@ pnfmt_csharp_member_accessibility_order = private,private_protected,protected,pr
 pnfmt_csharp_sort_members_by_name = false
 ```
 
-Import sorting retains scope and comment/directive barriers. Member sorting keeps nonconstant storage declarations, auto/initialized/`field` properties, record properties, ordinary comment headers, directives, exclusions, recognized module initializers, and unsupported syntax in place. Attributed interfaces retain member order. XML documentation and attributes travel with movable declarations. Top-level types, statements, local functions, enum values, and accessors are not sorted. This syntax-only transformation cannot resolve aliases of special attributes or account for reflection/source-generator dependencies.
+Import sorting retains scope and comment/directive barriers. Member sorting keeps nonconstant storage declarations, auto/initialized/`field` properties, record properties, nested partial type declarations, ordinary comment headers, directives, exclusions, recognized module initializers, and unsupported syntax in place. Attributed interfaces retain member order. XML documentation and attributes travel with movable declarations. Top-level types, statements, local functions, enum values, and accessors are not sorted. This syntax-only transformation cannot resolve aliases of special attributes or account for reflection/source-generator dependencies.
 
 ## Blank lines
 

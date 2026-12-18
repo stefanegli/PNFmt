@@ -102,6 +102,7 @@ namespace PNFmt
             var category = Category(member);
             if (category is null || !this.order.ContainsKey(category)
                 || (this.accessibilityOrder.Count > 0 && !this.accessibilityOrder.ContainsKey(Accessibility(member)))
+                || (member is TypeDeclarationSyntax && member.Modifiers.Any(SyntaxKind.PartialKeyword))
                 || this.exclusions.Intersects(member.FullSpan)
                 || member.DescendantTrivia().Any(trivia => trivia.IsDirective || trivia.IsKind(SyntaxKind.DisabledTextTrivia))
                 || member.DescendantNodes().OfType<AttributeSyntax>().Any(IsModuleInitializer)

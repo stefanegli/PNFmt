@@ -24,12 +24,14 @@ namespace PNFmt.Cli
 
         private readonly FormatterRegistry activeFormatters;
         private readonly FormatterRegistry allFormatters;
+        private readonly string excludedDirectoryPrefix;
         private readonly FilePatternMatcher filePatternMatcher;
 
         public TargetFileResolver(
             FormatterRegistry activeFormatters,
             FormatterRegistry allFormatters,
-            FilePatternMatcher filePatternMatcher)
+            FilePatternMatcher filePatternMatcher,
+            string excludedDirectory = null)
         {
             this.activeFormatters = activeFormatters
                 ?? throw new ArgumentNullException(nameof(activeFormatters));
@@ -37,6 +39,7 @@ namespace PNFmt.Cli
                 ?? throw new ArgumentNullException(nameof(allFormatters));
             this.filePatternMatcher = filePatternMatcher
                 ?? throw new ArgumentNullException(nameof(filePatternMatcher));
+            this.excludedDirectoryPrefix = excludedDirectory is null ? null : excludedDirectory + Path.DirectorySeparatorChar;
         }
 
         public TargetFileResolution Resolve(
@@ -119,7 +122,9 @@ namespace PNFmt.Cli
             List<string> errors,
             bool reportUnsupported = true)
         {
-            if (!this.filePatternMatcher.IsMatch(file, baseDirectory))
+            if ((this.excludedDirectoryPrefix is not null && file.StartsWith(this.excludedDirectoryPrefix,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                || !this.filePatternMatcher.IsMatch(file, baseDirectory))
             {
                 return;
             }

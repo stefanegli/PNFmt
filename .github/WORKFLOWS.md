@@ -9,7 +9,8 @@ Keep workflow responsibilities explicit when editing `workflows/`:
 - `build.yml` runs on PRs and selected branch pushes with read-only repository
   permissions. It packs the project version once, validates that exact package
   on Windows and Linux, and retains `release-package` for 30 days. It never tags
-  or publishes. Both platform job names are required GitHub checks.
+  or publishes. A release requires both platform jobs to pass on the exact
+  default-branch Build.
 - `publish-global-tool.yml` runs only for version-tag pushes. It requires a
   successful default-branch push Build for the exact commit and a retained
   artifact, then checks package identity, version, and source before requesting
@@ -25,8 +26,7 @@ Checkouts do not persist Git credentials. For permission semantics, see
 Keep the publishing workflow filename and `nuget` environment stable: NuGet
 trusted publishing is configured against them. Do not add publication to Build,
 accept PR artifacts for releases, fall back to rebuilding in Publish, grant Build
-write/OIDC permissions, or remove required platform checks without migrating the
-repository rules and release-artifact handoff together.
+write/OIDC permissions, or remove either platform's release validation.
 
 Shared checks and release selection belong in `build/`. Local validation supplies
 controlled-machine timing enforcement, while the required platform jobs validate

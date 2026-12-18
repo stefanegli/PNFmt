@@ -110,6 +110,42 @@ The initial attempt to apply the older common reference to the new preview case 
 
 ## Initial baseline and optimization
 
+### C# layout after wrapping
+
+After the initial Roslyn layout, PNFmt limits subsequent wrap layout to the
+affected type members when their syntax provides that scope. The pass uses
+whole members to retain nested indentation. Large wrap batches, switch-arm
+spacing, directives, members sharing a line with surrounding code, and edits
+outside type members use whole-document layout. The final output still passes
+the normal syntax and preservation checks.
+
+An early build applied member-scoped layout to the 200-method, 120-column preview
+and exceeded the timing gate at 59.58 ms against the pinned 48.48 ms reference.
+With the large-batch fallback, two focused Release runs measured 43.97 ms and
+45.79 ms. The pre-change revision measured 43.67 ms and 46.42 ms in the same
+session. All four runs produced the same output fingerprint.
+
+In the initial Windows Release prototype with four workers, the 587-file BenchmarkDotNet
+C# corpus took a median of 3.33 s for the original dry check and 3.07 s with
+member-scoped layout over five samples. The ranges overlapped. In-place output
+matched byte for byte with both the 100-column LF configuration and a tabbed
+77-column configuration with greedy argument wrapping and short-call joining.
+These measurements use the BenchmarkDotNet subtree at `1e8238ef` with the same
+project-symbol-dependent file excluded from both runs. The pinned performance
+gate and its tolerances are independent of this comparison.
+
+The final implementation matched the same outputs in both configurations. Median
+time for the 100-column dry check on the original inputs was 3.84 s before the
+changes and 3.63 s after them across five paired samples.
+
+### Repeated C# checks
+
+With the same 587 files already formatted and C# explicitly enabled, the finished
+CLI took a median of 2.02 s for an uncached check and 0.24 s for a warm
+`--cache-path` check across five paired Windows Release samples with four workers.
+All 587 files produced cache hits on a separate verbose run. The saving applies
+to repeated checks of unchanged inputs with the same settings and formatter build.
+
 ### Short-call compaction
 
 A same-machine Release comparison of the initial batched implementation against `c277f78`, with .NET 10.0.12 on Windows and tiered compilation disabled, measured these medians of nine individual previews after at least ten warm-up operations. The input contains independent multiline `F(1, 2)` calls inside one method, with a 120-column width and `csharp_keep_existing_linebreaks = false`:

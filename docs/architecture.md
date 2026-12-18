@@ -12,7 +12,7 @@ Document formatting returns `DocumentFormatResult`: formatted text, bytes from a
 
 Replacement uses a backup for recovery if the file system fails partway through; normal completion removes staging and backup files. Abrupt process termination can leave `.pnfmt-*.tmp` or `.tmp.bak` siblings. This is an optimistic edit check, not a transaction with external editors: path replacement can still race the final check, and durability depends on the file system. Replacing a path gives it a new file identity, so other hard links retain the previous contents. Windows replacement preserves destination security metadata; Unix permission bits are copied, but ownership and extended metadata depend on the runtime/file system.
 
-Default configuration updates use the same strict decoding and staged replacement for existing `.editorconfig` files. The original bytes are captured before any migration prompts, so intervening edits are rejected. Successful updates retain the command's UTF-8-without-BOM output convention. Creating a missing `.editorconfig` or `.pnfmt` uses exclusive creation to avoid overwriting a concurrently created path. Existing `.pnfmt` files remain untouched.
+Default configuration updates use the same strict decoding and staged replacement for existing `.editorconfig` files. The original bytes are captured before any migration prompts, so intervening edits are rejected. Successful updates retain the command's UTF-8-without-BOM output convention. For a missing `.editorconfig` or `.pnfmt`, the writer flushes a temporary sibling before a non-overwriting move. Staging failures propagate and leave the destination available for retry. A concurrent creation leaves `.pnfmt` untouched or aborts the `.editorconfig` update. Existing `.pnfmt` files remain untouched.
 
 Project, resource, solution, XML, and XAML implementations retain their own parsing, preservation, and serialization rules. In particular, legacy resource settings can leave an otherwise unchanged document untouched; each formatter retains its documented BOM and final-newline behavior.
 
@@ -30,7 +30,7 @@ XML and XAML attribute wrapping, opt-in tag spacing, and quote normalization sha
 
 Discovery can resolve configuration to select candidate files. Execution resolves it again, after earlier `.editorconfig` files have been processed. `FormattingRunner` shares that execution configuration with dispatch and the formatter. Direct formatter calls follow the same path through `FileFormatRequest.ResolveConfiguration`, which creates a resolved copy so callers can reuse their original request and observe later configuration changes.
 
-The EditorConfig parsed-file cache remains shared; a resolved hierarchy is scoped to one file operation. Generated configuration defaults are maintained separately because they intentionally enable behaviors that default off when omitted.
+Each file operation walks the parent directories up to the first root configuration. A single metadata lookup per directory checks whether the configuration exists and supplies its modification time and length. Those two values determine whether PNFmt can reuse the parsed file at that path. PNFmt passes the files in parent-first order to a shared EditorConfig parser, which reuses compiled glob matchers and evaluates them for each target. Generated configuration defaults are maintained separately because they intentionally enable behaviors that default off when omitted.
 
 ## Reporting
 

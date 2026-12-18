@@ -24,6 +24,30 @@ namespace PNFmt.Tests.Formatter.Xml
         }
 
         [Theory]
+        [InlineData(false, "XML001", "<root>")]
+        [InlineData(true, "XAML001", "<Grid>")]
+        [InlineData(false, "XML001", "<!DOCTYPE root><root/>")]
+        [InlineData(true, "XAML001", "<!DOCTYPE Grid><Grid/>")]
+        public void Encoding_only_updates_reject_unsupported_markup(bool xaml, string code, string input)
+        {
+            using var directory = new TestDirectory();
+            var name = xaml ? "View.xaml" : "Data.xml";
+            var path = directory.GetPath(name);
+            directory.Write(".editorconfig", "root = true\n[*]\npnfmt_enabled = true\npnfmt_formatter = "
+                + (xaml ? "xaml" : "xml") + "\npnfmt_format = false\ncharset = utf-16le\n");
+            directory.Write(name, input);
+            var original = File.ReadAllBytes(path);
+            IFileFormatter formatter = xaml ? new XamlFormatter() : new XmlFormatter();
+            foreach (var write in new[] { false, true })
+            {
+                var result = formatter.Format(new FileFormatRequest(path, write, !write, NullFormatterLog.Instance));
+                Assert.Equal(FileFormatStatus.Skipped, result.Status);
+                Assert.Equal(code, Assert.Single(result.Diagnostics).Code);
+                Assert.Equal(original, File.ReadAllBytes(path));
+            }
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void File_formatter_is_opt_in_and_preserves_encoding_in_preview_and_write_modes(bool xaml)

@@ -163,6 +163,17 @@ namespace PNFmt.Tests.Formatter.CSharp
         }
 
         [Fact]
+        public void Nested_partial_declarations_preserve_initializer_order_across_parts()
+        {
+            const string Input = "public class C {\n"
+                + "partial class Inner { public static int First = 42; }\n"
+                + "public partial class Inner { public static int Copy = First; }\n"
+                + "public static string Run() => Inner.Copy.ToString();\n}\n";
+            Assert.Equal("42", Run(Input));
+            Assert.Equal("42", Run(Format(Input)));
+        }
+
+        [Fact]
         public void Nested_types_are_sorted_recursively_but_top_level_types_and_enum_values_are_not()
         {
             const string Input = "class Z {\nclass ZNested { void Z() { } void A() { } }\nclass ANested { }\n"

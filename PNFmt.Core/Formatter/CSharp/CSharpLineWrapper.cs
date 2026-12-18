@@ -15,6 +15,8 @@ namespace PNFmt
 {
     internal static class CSharpLineWrapper
     {
+        private const int MaxScopedWrapEdits = 64;
+
         public static string Apply(Document document, IReadOnlyDictionary<string, string> settings)
         {
             var width = PositiveInteger(settings, "max_line_length", 0);
@@ -58,6 +60,7 @@ namespace PNFmt
             var operatorsAtEnd = string.Equals(operatorPlacement, "end_of_line", StringComparison.OrdinalIgnoreCase);
             var ternaryOperatorsAtEnd = bool.TryParse(ResolveValue(settings, "csharp_wrap_before_ternary_opsigns"), out var wrapBefore)
                 && !wrapBefore;
+            var wrapExpressionBodies = EditorConfigSettings.IsEnabled(settings, "pnfmt_csharp_wrap_expression_body");
             settings.TryGetValue("end_of_line", out var endOfLine);
             var newLine = endOfLine == "crlf" ? "\r\n" : endOfLine == "lf" ? "\n" : endOfLine == "cr" ? "\r"
                 : TextFileFormatting.DetectNewLine(source.ToString());
@@ -81,7 +84,8 @@ namespace PNFmt
                 var changes = new Dictionary<int, TextChange>();
                 var occupiedLines = new HashSet<int>();
                 foreach (var group in Groups(root, operatorsAtEnd, argumentsStyle, parametersStyle, arrayStyle, initializerStyle, listStyle,
-                    propertyPatternStyle, ternaryStyle, ternaryOperatorsAtEnd, queryStyle, wrapBeforeQuery, switchStyle, tupleStyle)
+                    propertyPatternStyle, ternaryStyle, ternaryOperatorsAtEnd, queryStyle, wrapBeforeQuery, switchStyle, tupleStyle,
+                    wrapExpressionBodies)
                     .OrderByDescending(item => item.Owner.Span.Length))
                 {
                     if (exclusions.Intersects(group.Owner.Span))
@@ -125,8 +129,9 @@ namespace PNFmt
                     return source.ToString();
                 }
 
-                document = document.WithText(source.WithChanges(changes.Values.OrderBy(change => change.Span.Start)));
-                document = FormatDocument(document, preserveSwitchArmSpacing);
+                var edits = changes.Values.OrderBy(change => change.Span.Start).ToArray();
+                document = document.WithText(source.WithChanges(edits));
+                document = FormatWrappedDocument(document, edits, preserveSwitchArmSpacing);
                 if (compactCalls)
                 {
                     document = CSharpCallCompactor.Apply(document, width, tabWidth, preserveSwitchArmSpacing);
@@ -307,11 +312,43 @@ namespace PNFmt
             return result;
         }
 
+        private static Document FormatWrappedDocument(Document document, TextChange[] edits, bool preserveSwitchArmSpacing)
+        {
+            // Discovering and formatting member ranges costs more than one
+            // whole-document pass when a wrap batch contains many edits.
+            if (preserveSwitchArmSpacing || edits.Length > MaxScopedWrapEdits)
+            {
+                return FormatDocument(document, preserveSwitchArmSpacing);
+            }
+
+            // The initial pass already laid out the surrounding code. Reformat
+            // affected type members as a whole so nested indentation stays consistent.
+            var root = document.GetSyntaxRootAsync().GetAwaiter().GetResult();
+            var lines = document.GetTextAsync().GetAwaiter().GetResult().Lines;
+            var members = new HashSet<TextSpan>();
+            var offset = 0;
+            foreach (var edit in edits)
+            {
+                offset += edit.NewText.Length - edit.Span.Length;
+                var token = root.FindToken(edit.Span.End + offset);
+                var member = token.Parent.FirstAncestorOrSelf<MemberDeclarationSyntax>();
+                if (member is null || member.Parent is not TypeDeclarationSyntax || member.ContainsDirectives
+                    || SharesLineWithOtherCode(member, lines))
+                {
+                    return FormatDocument(document, preserveSwitchArmSpacing);
+                }
+
+                members.Add(member.FullSpan);
+            }
+
+            return Microsoft.CodeAnalysis.Formatting.Formatter.FormatAsync(document, members).GetAwaiter().GetResult();
+        }
+
         private static IEnumerable<WrapGroup> Groups(
             SyntaxNode root, bool operatorsAtEnd, WrapStyle argumentsStyle, WrapStyle parametersStyle,
             WrapStyle arrayStyle, WrapStyle initializerStyle, WrapStyle listStyle, WrapStyle propertyPatternStyle,
             WrapStyle ternaryStyle, bool ternaryOperatorsAtEnd, WrapStyle queryStyle, bool wrapBeforeQuery,
-            WrapStyle switchStyle, WrapStyle tupleStyle)
+            WrapStyle switchStyle, WrapStyle tupleStyle, bool wrapExpressionBodies)
         {
             foreach (var node in root.DescendantNodes(descendIntoChildren: node => !(node is InterpolatedStringExpressionSyntax)))
             {
@@ -391,6 +428,10 @@ namespace PNFmt
                     yield return new WrapGroup(node, ternaryOperatorsAtEnd
                         ? new[] { ternary.WhenTrue.GetFirstToken(), ternary.WhenFalse.GetFirstToken() }
                         : new[] { ternary.QuestionToken, ternary.ColonToken }, ternaryStyle);
+                }
+                else if (wrapExpressionBodies && node is ArrowExpressionClauseSyntax body)
+                {
+                    yield return new WrapGroup(body, new[] { body.Expression.GetFirstToken() });
                 }
                 else if (node is BinaryExpressionSyntax binary && !(node.Parent is BinaryExpressionSyntax))
                 {
@@ -507,6 +548,16 @@ namespace PNFmt
                 }
                 yield return selected;
             }
+        }
+
+        private static bool SharesLineWithOtherCode(MemberDeclarationSyntax member, TextLineCollection lines)
+        {
+            // Expanding a member that shares a line with a brace or another member
+            // can change how Roslyn lays out the containing declaration.
+            var previous = member.GetFirstToken().GetPreviousToken();
+            var next = member.GetLastToken().GetNextToken();
+            return lines.GetLineFromPosition(member.SpanStart).LineNumber == lines.GetLineFromPosition(previous.Span.End).LineNumber
+                || lines.GetLineFromPosition(member.Span.End).LineNumber == lines.GetLineFromPosition(next.SpanStart).LineNumber;
         }
 
         private sealed class WrapGroup

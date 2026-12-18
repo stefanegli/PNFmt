@@ -87,6 +87,69 @@ namespace PNFmt.Tests
         }
 
         [Fact]
+        public void Csharp_check_cache_ignores_stale_or_unavailable_cache_data()
+        {
+            using var directory = new TemporaryDirectory();
+            directory.Write(".editorconfig", "root = true\n[*.cs]\npnfmt_enabled = true\npnfmt_formatter = csharp\n");
+            var file = directory.Write("Source.cs", "class C { }\n");
+            var unavailable = directory.Write("blocked", "keep");
+            var unavailableCheck = Run("--check", "--cache-path", unavailable, file);
+            Assert.Equal(0, unavailableCheck.ExitCode);
+            Assert.Equal("keep", File.ReadAllText(unavailable));
+
+            var args = new[] { "--check", "--verbose", "--cache-path", directory.Path, file };
+            Assert.Equal(0, Run(args).ExitCode);
+            var cacheFile = Assert.Single(Directory.GetFiles(Path.Combine(directory.Path, ".pnfmt-check-cache")));
+            var lines = File.ReadAllLines(cacheFile);
+            lines[0] = "other formatter version";
+            File.WriteAllLines(cacheFile, lines);
+
+            var stale = Run(args);
+            Assert.Equal(0, stale.ExitCode);
+            Assert.DoesNotContain("Using cached C# check", stale.Output);
+            Assert.Contains("Using cached C# check", Run(args).Output);
+        }
+
+        [Fact]
+        public void Csharp_check_cache_reuses_verified_bytes_and_rechecks_content_and_configuration()
+        {
+            using var directory = new TemporaryDirectory();
+            const string Configuration = "root = true\n[*.{cs,txt}]\npnfmt_enabled = true\npnfmt_formatter = csharp\n";
+            const string Clean = "class C\n{\n    void M() { }\n}\n";
+            const string Dirty = "class C\n{\n   void M()  { }\n}\n";
+            var config = directory.Write(".editorconfig", Configuration);
+            var file = directory.Write("Source.cs", Clean);
+            var cachePath = Path.Combine(directory.Path, "cache");
+            var args = new[] { "--check", "--all", "--recursive", "--verbose", "--formatter", "csharp", "--cache-path", cachePath, directory.Path };
+
+            var first = Run(args);
+            Assert.Equal(0, first.ExitCode);
+            Assert.DoesNotContain("Using cached C# check", first.Output);
+            var warm = Run(args);
+            Assert.Equal(0, warm.ExitCode);
+            Assert.Contains("Using cached C# check", warm.Output);
+            Assert.Contains("Processed 1 file(s)", warm.Output);
+
+            var timestamp = File.GetLastWriteTimeUtc(file);
+            var size = new FileInfo(file).Length;
+            File.WriteAllText(file, Dirty);
+            File.SetLastWriteTimeUtc(file, timestamp);
+            Assert.Equal(size, new FileInfo(file).Length);
+            var changed = Run(args);
+            Assert.Equal(1, changed.ExitCode);
+            Assert.DoesNotContain("Using cached C# check", changed.Output);
+            Assert.Equal(Dirty, File.ReadAllText(file));
+
+            File.WriteAllText(file, Clean);
+            Assert.Contains("Using cached C# check", Run(args).Output);
+            File.WriteAllText(config, Configuration + "indent_size = 2\n");
+            var newSettings = Run(args);
+            Assert.Equal(1, newSettings.ExitCode);
+            Assert.DoesNotContain("Using cached C# check", newSettings.Output);
+            Assert.Equal(Clean, File.ReadAllText(file));
+        }
+
+        [Fact]
         public void Csharp_cli_formats_a_folder_without_projects_and_honors_nested_settings()
         {
             using (var directory = new TemporaryDirectory())
@@ -150,21 +213,33 @@ namespace PNFmt.Tests
             }
         }
 
-        [Fact]
-        public void Csharp_cli_reports_skipped_syntax_errors_and_lint_fails_without_writing()
+        [Theory]
+        [InlineData("class C{")]
+        [InlineData("class C\n{\n    int Value =>\n#if FEATURE\n        1;\n#elif LEGACY\n        2;\n#endif\n    int Other=>3;\n}\n")]
+        public void Csharp_cli_reports_skipped_syntax_errors_and_lint_fails_without_writing(string input)
         {
             using (var directory = new TemporaryDirectory())
             {
                 directory.EnableFormatting();
-                var source = directory.Write("Invalid.cs", "class C{");
+                var source = directory.Write("Invalid.cs", input);
+                var original = File.ReadAllBytes(source);
                 var format = Run(source);
-                var lint = Run("--lint", source);
-
                 Assert.Equal(0, format.ExitCode);
                 Assert.Contains("warning PNFMT002", format.Output);
+                Assert.Contains("Updated 0, unchanged 0, skipped 1, failed 0", format.Output);
+                Assert.Equal(original, File.ReadAllBytes(source));
+
+                var check = Run("--check", source);
+                Assert.Equal(0, check.ExitCode);
+                Assert.Contains("warning PNFMT002", check.Output);
+                Assert.Contains("Would update 0, unchanged 0, skipped 1, failed 0", check.Output);
+                Assert.Equal(original, File.ReadAllBytes(source));
+
+                var lint = Run("--lint", source);
                 Assert.Equal(1, lint.ExitCode);
-                Assert.Contains("skipped 1", lint.Output);
-                Assert.Equal("class C{", File.ReadAllText(source));
+                Assert.Contains("warning PNFMT002", lint.Output);
+                Assert.Contains("Would update 0, unchanged 0, skipped 1, failed 0, diagnostics 1", lint.Output);
+                Assert.Equal(original, File.ReadAllBytes(source));
             }
         }
 
@@ -211,6 +286,20 @@ namespace PNFmt.Tests
                 Assert.Equal(0, formatCheck.ExitCode);
                 Assert.Contains("unchanged 1", formatCheck.Output);
             }
+        }
+
+        [Fact]
+        public void Default_configuration_creation_cleans_up_failed_writes_and_allows_retry()
+        {
+            using var directory = new TemporaryDirectory();
+            var path = Path.Combine(directory.Path, ".pnfmt");
+            var invalid = new string('a', 8192) + "\uD800";
+            Assert.Throws<EncoderFallbackException>(() => ConfigurationFileWriter.TryCreate(path, invalid));
+            Assert.Empty(Directory.GetFiles(directory.Path));
+
+            Assert.True(PNFmtConfiguration.WriteDefault(directory.Path).Changed);
+            Assert.Equal(4, PNFmtConfiguration.Load(directory.Path).MaxCpuCount);
+            Assert.Equal(new[] { path }, Directory.GetFiles(directory.Path));
         }
 
         [Fact]
@@ -294,6 +383,24 @@ namespace PNFmt.Tests
             Assert.Equal(new[] { path }, Directory.GetFiles(directory.Path));
         }
 
+        [Theory]
+        [InlineData("# <pnfmt-defaults>\n", "markers")]
+        [InlineData("[*]\ncsproj_formatter_sort_entries=true\n", "csproj_formatter_sort_entries")]
+        [InlineData("[src/**]\nresx_formatter_sort_entries=false\n[*.rsp]\npnfmt_formatter=rsp\n", "resx_formatter_sort_entries")]
+        [InlineData("[*.{csproj,resx}]\ncsproj_formatter_sort_entries=true\nresx_formatter_sort_entries=false\n", "conflicting values")]
+        public void Default_configuration_reports_invalid_input_without_writing(string contents, string reason)
+        {
+            using var directory = new TemporaryDirectory();
+            var path = Path.Combine(directory.Path, ".editorconfig");
+            File.WriteAllText(path, contents);
+            var original = File.ReadAllBytes(path);
+            var result = Run("--write-default-config", "--migrate-legacy-config=true", "--remove-legacy-config=true", path);
+            Assert.Equal(2, result.ExitCode);
+            Assert.Contains(reason, result.Error);
+            Assert.Equal(original, File.ReadAllBytes(path));
+            Assert.Equal(new[] { path }, Directory.GetFiles(directory.Path));
+        }
+
         [Fact]
         public void Default_editorconfig_creation_does_not_overwrite_a_concurrent_file()
         {
@@ -311,6 +418,7 @@ namespace PNFmt.Tests
 
                 Assert.Contains("created while defaults were being prepared", exception.Message);
                 Assert.Equal(ConcurrentContents, File.ReadAllText(editorConfig));
+                Assert.Equal(new[] { editorConfig }, Directory.GetFiles(directory.Path));
             }
         }
 
@@ -1164,6 +1272,60 @@ namespace PNFmt.Tests
             }
         }
 
+        [Fact]
+        public void Standard_input_uses_the_virtual_path_and_keeps_diagnostics_off_standard_output()
+        {
+            using var directory = new TemporaryDirectory();
+            directory.Write(".editorconfig", "root = true\n[*.cs]\npnfmt_enabled = false\n");
+            directory.Write("nested/.editorconfig", "[*.cs]\npnfmt_enabled = true\npnfmt_formatter = csharp\nindent_size = 2\n");
+            var path = directory.Write("nested/Source.cs", "unchanged on disk");
+            const string Input = "class C\n{\nvoid M() { }\n}\n";
+            var args = new[] { "--write-stdout", "-", "--stdin-filepath", path };
+
+            var result = RunForStandardOutput(Encoding.UTF8.GetBytes(Input), args);
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.Empty(result.Error);
+            Assert.Equal(Encoding.UTF8.GetBytes("class C\n{\n  void M() { }\n}\n"), result.Output);
+            Assert.Equal("unchanged on disk", File.ReadAllText(path));
+
+            var invalid = Encoding.UTF8.GetBytes("class C{");
+            var skipped = RunForStandardOutput(invalid, args);
+            Assert.Equal(0, skipped.ExitCode);
+            Assert.Equal(invalid, skipped.Output);
+            Assert.Contains("warning PNFMT002", skipped.Error);
+        }
+
+        [Fact]
+        public void Standard_output_keeps_the_file_encoding_and_leaves_the_input_file_untouched()
+        {
+            using var directory = new TemporaryDirectory();
+            directory.Write(".editorconfig", "root = true\n[*.cs]\npnfmt_enabled = true\npnfmt_formatter = csharp\n");
+            var path = directory.Write("Source.cs", string.Empty);
+            var encoding = new UnicodeEncoding(false, true, true);
+            File.WriteAllText(path, "class  C{}", encoding);
+            var original = File.ReadAllBytes(path);
+
+            var result = RunForStandardOutput(Array.Empty<byte>(), "--write-stdout", path);
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.Empty(result.Error);
+            Assert.Equal(encoding.GetPreamble().Concat(encoding.GetBytes("class C { }")), result.Output);
+            Assert.Equal(original, File.ReadAllBytes(path));
+        }
+
+        [Fact]
+        public void Standard_output_reports_missing_input_without_writing_content()
+        {
+            using var directory = new TemporaryDirectory();
+            var path = Path.Combine(directory.Path, "Missing.cs");
+            var result = RunForStandardOutput(Array.Empty<byte>(), "--write-stdout", path);
+
+            Assert.Equal(2, result.ExitCode);
+            Assert.Empty(result.Output);
+            Assert.Contains("Missing.cs", result.Error);
+        }
+
         [Theory]
         [InlineData(false, false)]
         [InlineData(true, false)]
@@ -1279,6 +1441,24 @@ namespace PNFmt.Tests
         private static (int ExitCode, string Output, string Error) Run(params string[] args)
         {
             return RunWithInput(null, args);
+        }
+
+        private static (int ExitCode, byte[] Output, string Error) RunForStandardOutput(byte[] input, params string[] args)
+        {
+            var originalError = Console.Error;
+            using var stdin = new MemoryStream(input);
+            using var stdout = new MemoryStream();
+            using var error = new StringWriter();
+            try
+            {
+                Console.SetError(error);
+                var exitCode = Program.Run(args, stdin, stdout);
+                return (exitCode, stdout.ToArray(), error.ToString());
+            }
+            finally
+            {
+                Console.SetError(originalError);
+            }
         }
 
         private static (int ExitCode, string Output, string Error) RunInDirectory(

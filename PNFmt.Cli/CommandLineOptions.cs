@@ -16,6 +16,9 @@ namespace PNFmt.Cli
             bool check,
             bool lint,
             bool writeDefaultConfig,
+            bool writeStdout,
+            string stdinFilePath,
+            string cachePath,
             bool? migrateLegacyConfig,
             bool? removeLegacyConfig,
             bool showHelp,
@@ -32,6 +35,9 @@ namespace PNFmt.Cli
             this.Check = check;
             this.Lint = lint;
             this.WriteDefaultConfig = writeDefaultConfig;
+            this.WriteStdout = writeStdout;
+            this.StdinFilePath = stdinFilePath;
+            this.CachePath = cachePath;
             this.MigrateLegacyConfig = migrateLegacyConfig;
             this.RemoveLegacyConfig = removeLegacyConfig;
             this.ShowHelp = showHelp;
@@ -43,6 +49,8 @@ namespace PNFmt.Cli
         }
 
         public bool AllFiles { get; }
+
+        public string CachePath { get; }
 
         public bool Check { get; }
 
@@ -68,9 +76,13 @@ namespace PNFmt.Cli
 
         public bool ShowVersion { get; }
 
+        public string StdinFilePath { get; }
+
         public bool Verbose { get; }
 
         public bool WriteDefaultConfig { get; }
+
+        public bool WriteStdout { get; }
 
         public static CommandLineOptions Parse(string[] args)
         {
@@ -94,41 +106,6 @@ namespace PNFmt.Cli
 
                 formatterNames.Add(trimmedName);
             }
-        }
-
-        private static CommandLineOptions Create(
-            bool allFiles,
-            bool recursive,
-            bool verbose,
-            bool dryRun,
-            bool check,
-            bool lint,
-            bool writeDefaultConfig,
-            bool? migrateLegacyConfig,
-            bool? removeLegacyConfig,
-            bool showHelp,
-            bool showVersion,
-            int? maxCpuCount,
-            List<string> filePatterns,
-            List<string> formatterNames,
-            List<string> paths)
-        {
-            return new CommandLineOptions(
-                allFiles,
-                recursive,
-                verbose,
-                dryRun,
-                check,
-                lint,
-                writeDefaultConfig,
-                migrateLegacyConfig,
-                removeLegacyConfig,
-                showHelp,
-                showVersion,
-                maxCpuCount,
-                filePatterns.ToArray(),
-                formatterNames.ToArray(),
-                paths.ToArray());
         }
 
         private static bool IsHelpArg(string arg)
@@ -277,6 +254,7 @@ namespace PNFmt.Cli
                     ["--check"] = SwitchOption.Check,
                     ["--lint"] = SwitchOption.Lint,
                     ["--write-default-config"] = SwitchOption.WriteDefaultConfig,
+                    ["--write-stdout"] = SwitchOption.WriteStdout,
                 };
 
             private readonly List<string> filePatterns = new List<string>();
@@ -289,6 +267,10 @@ namespace PNFmt.Cli
             private bool check;
             private bool lint;
             private bool writeDefaultConfig;
+            private bool writeStdout;
+            private bool hasStdinMarker;
+            private string stdinFilePath;
+            private string cachePath;
             private bool? migrateLegacyConfig;
             private bool? removeLegacyConfig;
             private int? maxCpuCount;
@@ -333,16 +315,17 @@ namespace PNFmt.Cli
                         continue;
                     }
 
-                    if (arg.StartsWith("-", StringComparison.Ordinal))
+                    if (arg != "-" && arg.StartsWith("-", StringComparison.Ordinal))
                     {
                         throw new CommandLineException($"Unknown option: {arg}");
                     }
 
+                    this.hasStdinMarker |= arg == "-";
                     this.paths.Add(arg);
                 }
 
                 this.ValidateCombination();
-                if (this.paths.Count == 0)
+                if (this.paths.Count == 0 && !this.writeStdout)
                 {
                     this.paths.Add(".");
                 }
@@ -352,9 +335,10 @@ namespace PNFmt.Cli
 
             private CommandLineOptions CreateOptions(bool showHelp = false, bool showVersion = false)
             {
-                return Create(this.allFiles, this.recursive, this.verbose, this.dryRun, this.check,
-                    this.lint, this.writeDefaultConfig, this.migrateLegacyConfig, this.removeLegacyConfig,
-                    showHelp, showVersion, this.maxCpuCount, this.filePatterns, this.formatterNames, this.paths);
+                return new CommandLineOptions(this.allFiles, this.recursive, this.verbose, this.dryRun, this.check,
+                    this.lint, this.writeDefaultConfig, this.writeStdout, this.stdinFilePath, this.cachePath,
+                    this.migrateLegacyConfig, this.removeLegacyConfig, showHelp, showVersion,
+                    this.maxCpuCount, this.filePatterns.ToArray(), this.formatterNames.ToArray(), this.paths.ToArray());
             }
 
             private static int ParseMaxCpuCount(string arg, string value)
@@ -388,6 +372,7 @@ namespace PNFmt.Cli
                     case SwitchOption.Check: this.check = true; this.dryRun = true; break;
                     case SwitchOption.Lint: this.lint = true; this.check = true; this.dryRun = true; break;
                     case SwitchOption.WriteDefaultConfig: this.writeDefaultConfig = true; break;
+                    case SwitchOption.WriteStdout: this.writeStdout = true; break;
                 }
 
                 return true;
@@ -415,6 +400,18 @@ namespace PNFmt.Cli
                     return true;
                 }
 
+                if (TryReadOptionValue(arguments, ref index, arg, "file path", out var stdinPath, "--stdin-filepath"))
+                {
+                    this.stdinFilePath = stdinPath;
+                    return true;
+                }
+
+                if (TryReadOptionValue(arguments, ref index, arg, "directory path", out var cache, "--cache-path"))
+                {
+                    this.cachePath = cache;
+                    return true;
+                }
+
                 if (TryReadBooleanOptionValue(arguments, ref index, arg, out var migrate, "--migrate-legacy-config"))
                 {
                     this.migrateLegacyConfig = migrate;
@@ -439,6 +436,29 @@ namespace PNFmt.Cli
                         + "require '--write-default-config'.");
                 }
 
+                if (this.hasStdinMarker && !this.writeStdout)
+                {
+                    throw new CommandLineException("Unknown option: -");
+                }
+
+                if (this.cachePath is not null && (!this.check || this.lint))
+                {
+                    throw new CommandLineException("Option '--cache-path' requires '--check' and cannot be used with '--lint'.");
+                }
+
+                var hasFileInput = this.paths.Count > 0 && this.paths[0] != "-";
+                if (this.stdinFilePath is not null && (!this.writeStdout || hasFileInput))
+                {
+                    throw new CommandLineException("Option '--stdin-filepath' requires '--write-stdout' with standard input.");
+                }
+
+                if (this.writeStdout && (this.allFiles || this.recursive || this.dryRun
+                    || this.writeDefaultConfig || this.maxCpuCount.HasValue || this.filePatterns.Count > 0 || this.paths.Count > 1))
+                {
+                    throw new CommandLineException(
+                        "Option '--write-stdout' accepts one input file or standard input and cannot be combined with check, lint, preview, or directory options.");
+                }
+
                 if (this.writeDefaultConfig && (this.allFiles || this.recursive || this.verbose || this.dryRun
                     || this.check || this.lint || this.filePatterns.Count > 0 || this.formatterNames.Count > 0
                     || this.paths.Count > 1))
@@ -458,6 +478,7 @@ namespace PNFmt.Cli
                 Check,
                 Lint,
                 WriteDefaultConfig,
+                WriteStdout,
             }
         }
     }

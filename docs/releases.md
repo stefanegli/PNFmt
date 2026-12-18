@@ -9,20 +9,17 @@ separate from the GitHub `release-package` required by the tag workflow below.
 ## Prepare through normal development
 
 Set the intended version in `PNFmt.Cli/PNFmt.Cli.csproj` and update the installation
-examples in `README.md` as part of the normal contribution flow. Merge the changes
-into `master` through the required checks. An ordinary development PR is separate
-from the release operation; no temporary `release/*` branch is needed. A PR is
-optional: maintainers can push a `ci/*` change branch, wait for both required
-platform checks, then fast-forward `master` to that exact tested commit. Use
-ordinary feature branches for PRs and reserve `ci/*` for this direct-push path,
-so the same change does not trigger both branch-push and PR validation.
+examples in `README.md` as part of the normal contribution flow. Publish the
+prepared source to GitHub `master` before requesting a release. Use ordinary
+feature branches for PRs and `ci/*` branches for optional staging checks. The
+release uses the exact default-branch commit and its Build package.
 
 Build runs on pull requests and pushes to `master` or `ci/*`, rather than on every
 feature-branch push as well. It packs the project version once, records the source commit in the
 package manifest, and uploads `release-package`. Both platform jobs download that
 same package. Each platform must pass formatting, tests, coverage, benchmark
 correctness, the full performance comparison, and isolated installed-tool checks.
-The required platform checks also fail if the package job fails.
+Both platform checks also fail if the package job fails.
 
 Only a successful **push Build on the default branch for the exact commit** can
 supply a release package. PR checks validate proposed changes but cannot supply
@@ -34,8 +31,9 @@ its contents.
 1. Integrate the prepared commit into GitHub's default branch through the normal
    contribution flow. Keep the version unused; the pipeline does not bump it or
    move an existing tag.
-2. Run complete validation on that exact public commit in a controlled local
-   checkout, with timing enforcement and no skips:
+2. Verify complete validation on that exact public commit in a controlled
+   checkout, with timing enforcement and no skips. Run it if the result is
+   missing:
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\build\Invoke-Validation.ps1 -Version 0.0.0-validation.1

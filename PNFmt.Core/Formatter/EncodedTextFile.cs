@@ -33,8 +33,18 @@ namespace PNFmt
         public bool HasSameBytes(byte[] bytes) => this.originalBytes.SequenceEqual(bytes);
 
         public static EncodedTextFile Read(string path, Encoding configuredEncoding = null, bool xml = false)
+            => Decode(File.ReadAllBytes(path), configuredEncoding, xml);
+
+        public static EncodedTextFile Read(FileFormatRequest request, Encoding configuredEncoding, bool xml)
+            => Decode(request.InputBytes ?? File.ReadAllBytes(request.FilePath), configuredEncoding, xml);
+
+        public void Write(string path, byte[] bytes)
         {
-            var bytes = File.ReadAllBytes(path);
+            FileReplacement.Write(path, this.originalBytes, output => output.Write(bytes, 0, bytes.Length));
+        }
+
+        private static EncodedTextFile Decode(byte[] bytes, Encoding configuredEncoding, bool xml)
+        {
             // Check UTF-32 before UTF-16: their little-endian BOMs share a prefix.
             var encodings = new Encoding[]
             {
@@ -84,11 +94,6 @@ namespace PNFmt
             // Otherwise require valid UTF-8; never replace undecodable input bytes.
             var utf8 = new UTF8Encoding(false, true);
             return new EncodedTextFile(bytes, utf8.GetString(bytes), utf8);
-        }
-
-        public void Write(string path, byte[] bytes)
-        {
-            FileReplacement.Write(path, this.originalBytes, output => output.Write(bytes, 0, bytes.Length));
         }
 
         private static Encoding DetectXmlUnicodeEncoding(byte[] bytes)

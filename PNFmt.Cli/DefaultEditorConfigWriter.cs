@@ -50,19 +50,9 @@ namespace PNFmt.Cli
             {
                 this.original.Write(this.TargetPath, new UTF8Encoding(false, true).GetBytes(updated));
             }
-            else
+            else if (!ConfigurationFileWriter.TryCreate(this.TargetPath, updated))
             {
-                try
-                {
-                    ConfigurationFileWriter.Create(this.TargetPath, updated);
-                }
-                catch (IOException ex) when (File.Exists(this.TargetPath))
-                {
-                    throw new IOException(
-                        $"The EditorConfig file was created while defaults were being prepared: "
-                        + this.TargetPath,
-                        ex);
-                }
+                throw new IOException($"The EditorConfig file was created while defaults were being prepared: {this.TargetPath}");
             }
 
             return new ConfigurationWriteResult(this.TargetPath, true);

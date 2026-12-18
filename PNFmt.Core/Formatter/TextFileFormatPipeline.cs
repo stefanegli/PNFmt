@@ -49,7 +49,7 @@ namespace PNFmt
             var encoding = request.Configuration.Encoding;
             // Decode strictly even when the formatter's default output is UTF-8.
             // XML declarations identify the input independently of output settings.
-            var file = EncodedTextFile.Read(request.FilePath, encoding, xml);
+            var file = EncodedTextFile.Read(request, encoding, xml);
             var result = formatDocument(file.Text, encoding);
             if (result.IsSkipped)
             {
@@ -90,7 +90,7 @@ namespace PNFmt
 
             request.Log.Progress(
                 $"{(request.WriteChanges ? "Updating" : "Would update")} {request.FilePath}");
-            return new FileFormatResult(FileFormatStatus.Updated, result.Diagnostics);
+            return new FileFormatResult(FileFormatStatus.Updated, result.Diagnostics, request.CaptureOutput ? bytes : null);
         }
     }
 }

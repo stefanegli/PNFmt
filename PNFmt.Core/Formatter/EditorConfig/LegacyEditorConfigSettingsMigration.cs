@@ -56,6 +56,7 @@ namespace PNFmt
                 block.Select(GetPropertyName).Where(name => name is not null),
                 StringComparer.OrdinalIgnoreCase);
             var migratedValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string scopeError = null;
 
             foreach (var line in block)
             {
@@ -68,6 +69,18 @@ namespace PNFmt
                 var shouldAddCurrent = migrate && !currentNames.Contains(alias.CurrentName);
                 if (shouldAddCurrent)
                 {
+                    // Only sorting changes from a formatter-specific key to a shared one.
+                    // A broad glob would also change unrelated files such as compiler responses.
+                    if (alias.CurrentName == EditorConfigSettingNames.SortEntries)
+                    {
+                        var extension = alias == LegacyEditorConfigSettingAliases.CsProjSortEntries ? ".csproj" : ".resx";
+                        if (!block[0].Trim().EndsWith(extension + "]", StringComparison.OrdinalIgnoreCase))
+                        {
+                            scopeError = $"Cannot safely migrate '{alias.LegacyName}' to the shared '{alias.CurrentName}'. "
+                                + $"Move it to a section ending in '{extension}]' or set '{alias.CurrentName}' explicitly.";
+                        }
+                    }
+
                     var value = line.Substring(separatorIndex + 1).Trim();
                     if (migratedValues.TryGetValue(alias.CurrentName, out var migratedValue))
                     {
@@ -98,6 +111,11 @@ namespace PNFmt
                         + " = "
                         + line.Substring(separatorIndex + 1).Trim());
                 }
+            }
+
+            if (scopeError is not null)
+            {
+                throw new InvalidDataException(scopeError);
             }
         }
 

@@ -204,6 +204,26 @@ namespace PNFmt.Tests.Formatter.EditorConfig
         }
 
         [Fact]
+        public void Loads_recheck_root_and_match_each_target_when_config_length_changes_at_the_same_timestamp()
+        {
+            using var directory = new TestDirectory();
+            directory.Write(".editorconfig", "root = true\n[*]\nparent = visible\n");
+            var child = directory.Write("child/.editorconfig", "[*.ini]\ncustom = ini\n[*.cs]\ncustom = cs\n");
+            var ini = directory.Write("child/nested/Settings.ini", "");
+            var source = directory.Write("child/nested/Code.cs", "");
+            Assert.Equal("visible", EditorConfigSettings.Load(ini)["parent"]);
+            Assert.Equal("cs", EditorConfigSettings.Load(source)["custom"]);
+
+            var timestamp = File.GetLastWriteTimeUtc(child);
+            File.WriteAllText(child, "root = true\n[*.ini]\ncustom = ini\n[*.cs]\ncustom = cs\n");
+            File.SetLastWriteTimeUtc(child, timestamp);
+            var settings = EditorConfigSettings.Load(ini);
+            Assert.False(settings.ContainsKey("parent"));
+            Assert.Equal("ini", settings["custom"]);
+            Assert.Equal("cs", EditorConfigSettings.Load(source)["custom"]);
+        }
+
+        [Fact]
         public void Resx_boolean_settings_are_case_insensitive()
         {
             const string Configuration =

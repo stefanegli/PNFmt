@@ -14,7 +14,9 @@ namespace PNFmt.Cli
     {
         private const string ToolName = "pnfmt";
 
-        public static int Main(string[] args)
+        public static int Main(string[] args) => Run(args);
+
+        internal static int Run(string[] args, Stream standardInput = null, Stream standardOutput = null)
         {
             CommandLineOptions options;
             try
@@ -60,33 +62,75 @@ namespace PNFmt.Cli
                 return 2;
             }
 
+            if (options.WriteStdout)
+            {
+                return FormatToStandardOutput(options, registry, standardInput, standardOutput);
+            }
+
             TargetFileResolution targets;
+            CSharpCheckCache cache;
             try
             {
+                cache = options.CachePath is null ? null : new CSharpCheckCache(options.CachePath);
                 var filePatternMatcher = new FilePatternMatcher(options.FilePatterns);
                 targets = new TargetFileResolver(
                     registry,
                     allFormatters,
-                    filePatternMatcher).Resolve(
+                    filePatternMatcher,
+                    cache?.DirectoryPath).Resolve(
                         options.Paths,
                         options.Recursive,
                         options.AllFiles);
             }
             catch (Exception ex) when (ex is GitRepositoryContextException
                 || ex is PNFmtConfigurationException
+                || ex is ArgumentException
+                || ex is NotSupportedException
                 || ex is CommandLineException)
             {
                 Console.Error.WriteLine(ex.Message);
                 return 2;
             }
 
-            var run = new FormattingRunner(registry).Run(
+            var run = new FormattingRunner(registry, cache).Run(
                 targets.Files,
                 !options.DryRun,
                 options.Lint,
                 options.MaxCpuCount ?? targets.MaxCpuCount);
+            cache?.Save();
             return new FormattingReporter(Console.Out, Console.Error, Environment.CurrentDirectory, GetVersionLabel())
                 .Report(targets, run, options);
+        }
+
+        private static int FormatToStandardOutput(CommandLineOptions options, FormatterRegistry registry,
+            Stream standardInput, Stream standardOutput)
+        {
+            try
+            {
+                var fromStdin = options.Paths.Count == 0 || options.Paths[0] == "-";
+                var file = Path.GetFullPath(fromStdin ? options.StdinFilePath ?? "stdin.cs" : options.Paths[0]);
+                byte[] input;
+                if (fromStdin)
+                {
+                    using var buffer = new MemoryStream();
+                    (standardInput ?? Console.OpenStandardInput()).CopyTo(buffer);
+                    input = buffer.ToArray();
+                }
+                else
+                {
+                    input = File.ReadAllBytes(file);
+                }
+
+                var outcome = new FormattingRunner(registry).FormatForOutput(file, input);
+                return new FormattingReporter(Console.Error, Console.Error, Environment.CurrentDirectory, GetVersionLabel())
+                    .ReportOutput(outcome, input, standardOutput ?? Console.OpenStandardOutput(), options.Verbose);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
+                || ex is ArgumentException || ex is NotSupportedException)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 2;
+            }
         }
 
         private static string GetRelativePathFromWorkingDirectory(string file, string workingDirectory)
@@ -130,7 +174,13 @@ namespace PNFmt.Cli
             writer.WriteLine($"                     Available names: {formatterNames}.");
             writer.WriteLine("  -n, --dry-run     Show what would change without writing files.");
             writer.WriteLine("      --check       Exit with code 1 if any file would change (implies --dry-run).");
+            writer.WriteLine("      --cache-path <directory>");
+            writer.WriteLine("                     Reuse successful C# checks across --check runs. Requires explicit C# activation.");
             writer.WriteLine("      --lint        Report formatter diagnostics and formatting changes; exit 1 if found.");
+            writer.WriteLine("      --write-stdout");
+            writer.WriteLine("                     Format one file, or stdin with no path or '-', and write the result to stdout.");
+            writer.WriteLine("      --stdin-filepath <path>");
+            writer.WriteLine("                     Resolve the formatter and EditorConfig for stdin as if read from this path.");
             writer.WriteLine("      --write-default-config");
             writer.WriteLine("                     Write formatter .editorconfig and missing .pnfmt defaults.");
             writer.WriteLine("      --migrate-legacy-config <true|false>");
@@ -265,6 +315,7 @@ namespace PNFmt.Cli
                 return 0;
             }
             catch (Exception ex) when (ex is ArgumentException
+                || ex is InvalidDataException
                 || ex is GitRepositoryContextException
                 || ex is IOException
                 || ex is UnauthorizedAccessException)

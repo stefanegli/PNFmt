@@ -11,9 +11,16 @@ namespace PNFmt
 {
     internal static class XmlDocumentFormatter
     {
-        public static string Format(string text, IReadOnlyDictionary<string, string> settings, bool xaml = false, Encoding outputEncoding = null)
+        public static string Format(string text, IReadOnlyDictionary<string, string> settings, bool xaml = false,
+            Encoding outputEncoding = null, bool formatLayout = true)
         {
             var elements = ReadElements(text, xaml);
+            // Encoding changes also require well-formed input within the same safety limits.
+            if (!formatLayout)
+            {
+                return text;
+            }
+
             settings.TryGetValue("end_of_line", out var endOfLine);
             var newLine = endOfLine == "lf" ? "\n" : endOfLine == "crlf" ? "\r\n" : endOfLine == "cr" ? "\r"
                 : TextFileFormatting.DetectNewLine(text);

@@ -7,6 +7,16 @@ namespace PNFmt.Tests
     public sealed class CommandLineOptionsTests
     {
         [Fact]
+        public void Cache_path_requires_an_ordinary_check()
+        {
+            var result = CommandLineOptions.Parse(new[] { "--check", "--cache-path", "cache" });
+            Assert.Equal("cache", result.CachePath);
+
+            Assert.Throws<CommandLineException>(() => CommandLineOptions.Parse(new[] { "--cache-path", "cache" }));
+            Assert.Throws<CommandLineException>(() => CommandLineOptions.Parse(new[] { "--lint", "--cache-path", "cache" }));
+        }
+
+        [Fact]
         public void Informational_options_do_not_hide_errors_in_earlier_arguments()
         {
             var error = Assert.Throws<CommandLineException>(() => CommandLineOptions.Parse(new[] { "-m:0", "--help" }));
@@ -29,6 +39,27 @@ namespace PNFmt.Tests
             Assert.True(options.DryRun);
             Assert.True(options.WriteDefaultConfig);
             Assert.Equal(new[] { "before" }, options.Paths);
+        }
+
+        [Fact]
+        public void Standard_input_path_is_valid_only_for_standard_input()
+        {
+            var options = CommandLineOptions.Parse(new[] { "--write-stdout", "--stdin-filepath", "buffer.cs" });
+            Assert.Empty(options.Paths);
+            Assert.Equal("buffer.cs", options.StdinFilePath);
+
+            Assert.Throws<CommandLineException>(() => CommandLineOptions.Parse(new[] { "--stdin-filepath", "buffer.cs" }));
+            Assert.Throws<CommandLineException>(() => CommandLineOptions.Parse(new[] { "--write-stdout", "--stdin-filepath", "buffer.cs", "file.cs" }));
+        }
+
+        [Theory]
+        [InlineData("--check")]
+        [InlineData("--recursive")]
+        [InlineData("--write-default-config")]
+        public void Standard_output_rejects_incompatible_operations(string option)
+        {
+            var error = Assert.Throws<CommandLineException>(() => CommandLineOptions.Parse(new[] { "--write-stdout", option }));
+            Assert.Contains("Option '--write-stdout' accepts one input", error.Message);
         }
 
         [Theory]
